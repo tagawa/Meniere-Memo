@@ -1,4 +1,4 @@
-const CACHE = 'meniere-v30';
+const CACHE = 'meniere-v31';
 const SHELL = [
   '/',
   '/manifest.json',
