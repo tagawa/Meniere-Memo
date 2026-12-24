@@ -49,14 +49,16 @@ export function deleteEpisode(id) {
 }
 
 // Combines a start ISO string with an HH:MM end time string.
-// If the resulting end time is before or equal to start, adds 24h (overnight episode).
+// Same minute as the start: returns the start (0 minutes). Earlier: adds 24h (overnight episode).
 // Returns an ISO string, or null if timeStr is empty.
 export function calcEndTime(startIso, timeStr) {
   if (!timeStr) return null;
   const [h, m] = timeStr.split(':').map(Number);
-  const end = new Date(startIso);
+  const start = new Date(startIso);
+  if (h === start.getHours() && m === start.getMinutes()) return startIso;
+  const end = new Date(start);
   end.setHours(h, m, 0, 0);
-  if (end <= new Date(startIso)) end.setDate(end.getDate() + 1);
+  if (end < start) end.setDate(end.getDate() + 1);
   return end.toISOString();
 }
 

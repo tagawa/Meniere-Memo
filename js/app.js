@@ -1,5 +1,5 @@
 import { initRouter }           from './router.js';
-import { renderHome }           from './home.js';
+import { renderHome, isIosBrowserTab } from './home.js';
 import { t, getLang, setLang }  from './i18n.js';
 import { initLog, openEditLog } from './log.js';
 import { renderHistory }        from './history.js';
@@ -30,17 +30,23 @@ function showToast(msg, { assertive = false } = {}) {
   }
 }
 
+function currentView() {
+  return document.querySelector('.tab.active')?.dataset.view ?? 'home';
+}
+
+let logLocked = false;
+
 // One-tap log: saves immediately with timestamp + cached pressure, no modal
 function quickLog() {
-  // #2 — debounce: prevent double-tap creating two episodes
-  const btn = document.getElementById('log-btn');
-  btn.disabled = true;
-  setTimeout(() => { btn.disabled = false; }, 1000);
+  // #2 — debounce: held here, not on the button, because saving redraws the button
+  if (logLocked) return;
+  logLocked = true;
+  setTimeout(() => { logLocked = false; }, 1000);
 
   const episode = createEpisode();
   episode.airPressure = getCachedPressure();
   episode.humidity    = getCachedHumidity();
-  addEpisode(episode);
+  if (!addEpisode(episode)) return; // error already shown; never announce it as saved
   document.getElementById('status-msg').textContent = t('log.episodeSaved');
   renderView('home');
 
@@ -59,7 +65,7 @@ function quickLog() {
     if (humidity !== null && Object.is(current.humidity, originalHumidity)) updates.humidity = humidity;
     if (!Object.keys(updates).length) return;
     updateEpisode(episode.id, updates);
-    renderView('home');
+    if (currentView() === 'home') renderView('home');
   }).catch(() => {});
 }
 
@@ -99,23 +105,28 @@ function initLangToggle() {
     setLang(getLang() === 'en' ? 'ja' : 'en');
     updateBtn();
     updateStaticI18n();
-    const activeTab = document.querySelector('.tab.active');
-    renderView(activeTab?.dataset.view ?? 'home');
+    renderView(currentView());
   });
 }
+
+// Helps decide whether export/import is worth building. Fathom can't rename events, so
+// never edit the name. Waits for load because the Fathom script arrives after DOMContentLoaded.
+window.addEventListener('load', () => {
+  if (window.fathom && isIosBrowserTab() && getEpisodes().length > 0) {
+    window.fathom.trackEvent('Open: iOS tab with entries');
+  }
+});
 
 document.addEventListener('DOMContentLoaded', () => {
   migrateEpisodes();
   initWeather().then(() => {
-    const activeTab = document.querySelector('.tab.active');
-    if ((activeTab?.dataset.view ?? 'home') === 'home') renderPressureStrip();
+    if (currentView() === 'home') renderPressureStrip();
   });
   setWriteErrorHandler(() => showToast(t('store.writeError'), { assertive: true }));
   updateStaticI18n();
   initLog(() => {
     // re-render current view after save/delete
-    const activeTab = document.querySelector('.tab.active');
-    renderView(activeTab?.dataset.view ?? 'home');
+    renderView(currentView());
   });
   initRouter(renderView);
   initLangToggle();

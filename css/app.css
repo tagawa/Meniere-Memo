@@ -450,6 +450,42 @@ textarea.field-input {
   margin: var(--space-sm) auto var(--space-md);
 }
 
+/* Cancel on the left, title centred: the empty ::after balances Cancel */
+.sheet-header {
+  display: flex;
+  align-items: center;
+  margin-bottom: var(--space-sm);
+}
+
+.sheet-header::after { content: ''; flex: 1; }
+
+.sheet-cancel {
+  flex: 1;
+  min-height: 44px; /* touch target */
+  text-align: left;
+  font-size: 1rem;
+  color: var(--color-accent);
+}
+
+.sheet-cancel:focus-visible {
+  outline: 3px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.sheet-title {
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+.install-note {
+  margin-bottom: var(--space-lg);
+  padding: var(--space-md);
+  background: var(--color-accent-bg);
+  border-radius: var(--radius-md);
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+
 /* === History Chart === */
 .chart-container {
   background: var(--color-surface);

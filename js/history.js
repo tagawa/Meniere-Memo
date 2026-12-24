@@ -32,6 +32,32 @@ function episodeSummary(ep) {
   return parts.join(' · ') || '—';
 }
 
+const CHART_WIDTH = 360;
+const LABEL_SIZE = 13;
+
+// Centre of each label under its bar, shifted to stay inside the chart, or null for none:
+// only every Nth is shown, and never one that would touch the previous one.
+function placeLabels(buckets, barWidth) {
+  const every = buckets.length <= 6 ? 1 : buckets.length <= 13 ? 2 : Math.ceil(buckets.length / 6);
+  // Measured, not estimated: letter widths differ between devices and languages
+  const ruler = document.createElement('canvas').getContext('2d');
+  ruler.font = `${LABEL_SIZE}px ${getComputedStyle(document.body).fontFamily}`;
+  let lastRight = -Infinity;
+  return buckets.map(({ label }, i) => {
+    if (i % every !== 0) return null;
+    const half = (ruler.measureText(label).width + 1) / 2; // 1 allows for rounding when scaled
+    const centre = Math.min(Math.max((i + 0.5) * barWidth, half), CHART_WIDTH - half);
+    if (centre - half < lastRight + 4) return null;
+    lastRight = centre + half;
+    return centre;
+  });
+}
+
+function weekLabel(date) {
+  if (getLang() === 'ja') return `${date.getMonth() + 1}月${date.getDate()}日`;
+  return `${date.getDate()} ${date.toLocaleString('en', { month: 'short' })}`;
+}
+
 function buildChart(episodes, period) {
   const weeksCount = period === '4wk' ? 4 : period === '12wk' ? 12 : null;
   const now = new Date();
@@ -41,9 +67,6 @@ function buildChart(episodes, period) {
   thisMonday.setDate(now.getDate() - daysToMonday);
   thisMonday.setHours(0, 0, 0, 0);
 
-  // Compute locale once before bucket creation
-  const locale = getLang() === 'ja' ? 'ja-JP' : 'en';
-
   let buckets;
   if (weeksCount) {
     buckets = Array.from({ length: weeksCount }, (_, i) => {
@@ -51,7 +74,7 @@ function buildChart(episodes, period) {
       start.setDate(thisMonday.getDate() - (weeksCount - 1 - i) * 7);
       const end = new Date(start);
       end.setDate(start.getDate() + 7);
-      return { start, end, count: 0, label: `${start.getDate()} ${start.toLocaleString(locale, { month: 'short' })}` };
+      return { start, end, count: 0, label: weekLabel(start) };
     });
   } else {
     // All time: group into weeks dynamically
@@ -67,7 +90,7 @@ function buildChart(episodes, period) {
       start.setDate(earliest.getDate() + i * 7);
       const end = new Date(start);
       end.setDate(start.getDate() + 7);
-      return { start, end, count: 0, label: `${start.getDate()} ${start.toLocaleString(locale, { month: 'short' })}` };
+      return { start, end, count: 0, label: weekLabel(start) };
     });
   }
 
@@ -78,11 +101,9 @@ function buildChart(episodes, period) {
   });
 
   const maxCount = Math.max(...buckets.map(b => b.count), 1);
-  const SVG_W = 360;
-  const barWidth = SVG_W / buckets.length;
+  const barWidth = CHART_WIDTH / buckets.length;
   const chartHeight = 60;
-  // Only show every Nth label to avoid crowding when there are many bars
-  const labelEvery = buckets.length <= 6 ? 1 : buckets.length <= 13 ? 2 : Math.ceil(buckets.length / 6);
+  const labelX = placeLabels(buckets, barWidth);
 
   const bars = buckets.map((b, i) => {
     const barH = b.count === 0 ? 2 : Math.round((b.count / maxCount) * chartHeight);
@@ -92,8 +113,8 @@ function buildChart(episodes, period) {
         <rect x="${x + barWidth * 0.1}" y="${chartHeight - barH}"
           width="${barWidth * 0.8}" height="${barH}"
           fill="var(--color-accent)" rx="3" opacity="${b.count === 0 ? 0.2 : 1}" />
-        ${i % labelEvery === 0 ? `<text x="${x + barWidth / 2}" y="${chartHeight + 14}"
-          text-anchor="middle" font-size="11" fill="var(--color-text-muted)"
+        ${labelX[i] !== null ? `<text x="${labelX[i]}" y="${chartHeight + 14}"
+          text-anchor="middle" font-size="${LABEL_SIZE}" fill="var(--color-text-muted)"
           font-family="var(--font-sans)">
           ${b.label}
         </text>` : ''}
@@ -101,8 +122,8 @@ function buildChart(episodes, period) {
   }).join('');
 
   return `
-    <svg viewBox="0 0 ${SVG_W} ${chartHeight + 20}" preserveAspectRatio="none"
-      style="width:100%; height:${chartHeight + 20}px; display:block;"
+    <svg viewBox="0 0 ${CHART_WIDTH} ${chartHeight + 20}"
+      style="width:100%; height:auto; display:block;"
       aria-label="${t('history.perWeek')}">
       ${bars}
     </svg>`;

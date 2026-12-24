@@ -1,12 +1,9 @@
 import { t } from './i18n.js';
-import { createEpisode, addEpisode, updateEpisode, deleteEpisode, getEpisodes, calcEndTime } from './store.js';
+import { updateEpisode, deleteEpisode, getEpisodes, calcEndTime, resolveEndTime } from './store.js';
 
-let onSaved;      // callback to re-render the current view after save
-let editingId = null; // null = new episode, string = editing existing
-let currentEpisodeStart = null;
-let triggerElement = null; // element that triggered modal open — restore focus on close (WCAG 2.4.3)
-// Optional field state — reset each time modal opens
-let tinnitus, earBlocked, headache, shoulderAche, coldExtremities;
+let onSaved;          // callback to re-render the current view after save
+let editingId = null;
+let saveSheet = null; // saves the open sheet; also run by tapping outside and Escape
 
 // --- Pill group helper ---
 function makePillGroup(name, labels, currentValue) {
@@ -25,19 +22,13 @@ function makePillGroup(name, labels, currentValue) {
   `;
 }
 
-function bindPillGroup(container, selector, onSelect) {
-  container.querySelectorAll(selector).forEach(pill => {
+function bindPillGroup(group) {
+  group.querySelectorAll('.pill').forEach(pill => {
     pill.addEventListener('click', () => {
-      const group = pill.closest('.pill-group');
       const wasPressed = pill.getAttribute('aria-pressed') === 'true';
       group.querySelectorAll('.pill').forEach(p => p.setAttribute('aria-pressed', 'false'));
-      if (wasPressed) {
-        // Tapping the already-selected pill deselects back to null (not recorded)
-        onSelect(null);
-      } else {
-        pill.setAttribute('aria-pressed', 'true');
-        onSelect(pill.dataset.value); // 'none', 'mild', 'moderate', or 'severe'
-      }
+      // Tapping the already-selected pill deselects back to null (not recorded)
+      if (!wasPressed) pill.setAttribute('aria-pressed', 'true');
     });
   });
 }
@@ -51,7 +42,6 @@ const SEVERITY_LABELS = [
 
 // --- Modal open/close ---
 function openModal() {
-  triggerElement = document.activeElement;
   const modal = document.getElementById('log-modal');
   modal.hidden = false;
   modal.querySelector('#modal-sheet').focus();
@@ -59,12 +49,21 @@ function openModal() {
 }
 
 function closeModal() {
-  const modal = document.getElementById('log-modal');
-  modal.hidden = true;
+  document.getElementById('log-modal').hidden = true;
   document.body.style.overflow = '';
+  // The list may have been redrawn, so find the card again (WCAG 2.4.3)
+  const view = document.querySelector('.view.active');
+  (view.querySelector(`[data-id="${editingId}"]`) ?? view).focus();
   editingId = null;
-  triggerElement?.focus();
-  triggerElement = null;
+  saveSheet = null;
+}
+
+// On failure the sheet stays open; the store's error handler has already shown the message.
+function closeIfStored(stored, statusKey) {
+  if (!stored) return;
+  document.getElementById('status-msg').textContent = t(statusKey);
+  onSaved?.();
+  closeModal();
 }
 
 // Converts an ISO string to the YYYY-MM-DDTHH:MM format required by datetime-local inputs.
@@ -76,20 +75,12 @@ function toDatetimeLocal(isoString) {
 
 // --- Render modal content ---
 function renderModal(episode) {
-  currentEpisodeStart  = episode.startTime;
-  tinnitus             = episode.tinnitus;
-  earBlocked           = episode.earBlocked;
-  headache             = episode.headache;
-  shoulderAche         = episode.shoulderAche;
-  coldExtremities      = episode.coldExtremities;
-
-  const isEdit = editingId !== null;
-
   document.getElementById('modal-content').innerHTML = `
     <div style="padding: 0 16px 24px;">
-      <h2 id="log-modal-title" style="font-size:1.25rem; font-weight:700; margin-bottom:4px;">
-        ${t(isEdit ? 'log.editTitle' : 'log.title')}
-      </h2>
+      <div class="sheet-header">
+        <button type="button" class="sheet-cancel" id="modal-cancel">${t('log.cancel')}</button>
+        <h2 id="log-modal-title" class="sheet-title">${t('log.editTitle')}</h2>
+      </div>
 
       <div class="field" style="flex-direction:column; align-items:flex-start; gap:6px; margin-bottom:24px;">
         <label class="field-label" for="start-time">${t('log.startTime')}</label>
@@ -174,7 +165,7 @@ function renderModal(episode) {
                 <label class="field-label" for="bp">${t('log.bloodPressure')}</label>
                 <input type="text" id="bp" class="field-input"
                   placeholder="${t('log.bpPlaceholder')}"
-                  value="${episode.bloodPressure ?? ''}" inputmode="text" />
+                  inputmode="text" />
               </div>
               <div class="field">
                 <label class="field-label" for="pulse">${t('log.pulse')}</label>
@@ -204,7 +195,7 @@ function renderModal(episode) {
             <label class="section-label" for="notes">${t('log.notes')}</label>
             <textarea id="notes" class="field-input"
               placeholder="${t('log.notesPlaceholder')}"
-              style="margin-top:8px;">${episode.notes ?? ''}</textarea>
+              style="margin-top:8px;"></textarea>
           </div>
 
           <button class="btn-primary" id="modal-save-bottom" style="margin-top:8px;">${t('log.save')}</button>
@@ -212,21 +203,20 @@ function renderModal(episode) {
         </div>
       </div>
 
-      ${isEdit ? `
-        <button id="modal-delete"
-          style="display:block; width:100%; margin-top:16px; padding:12px;
-                 color:var(--color-severe); font-size:0.9rem; font-weight:600;
-                 border:1.5px solid var(--color-severe); border-radius:var(--radius-md);">
-          ${t('log.delete')}
-        </button>
-      ` : ''}
+      <button id="modal-delete"
+        style="display:block; width:100%; margin-top:16px; padding:12px;
+               color:var(--color-severe); font-size:0.9rem; font-weight:600;
+               border:1.5px solid var(--color-severe); border-radius:var(--radius-md);">
+        ${t('log.delete')}
+      </button>
     </div>
   `;
 
-  // Severity pills — null is allowed (not yet recorded)
-  let severity = episode.severity;
-  const severityGroup = document.getElementById('severity-group');
-  bindPillGroup(severityGroup, '.pill', v => { severity = v; });
+  // Set as values, never as HTML: a note could contain markup
+  document.getElementById('bp').value = episode.bloodPressure ?? '';
+  document.getElementById('notes').value = episode.notes ?? '';
+
+  document.querySelectorAll('#modal-content .pill-group').forEach(bindPillGroup);
 
   // Optional toggle
   document.getElementById('optional-toggle').addEventListener('click', e => {
@@ -237,73 +227,79 @@ function renderModal(episode) {
     e.currentTarget.textContent = t('log.optionalDetails') + (isOpen ? ' ▾' : ' ▴');
   });
 
-  // Optional symptom pill groups
-  bindPillGroup(document.getElementById('tinnitus-group'), '.pill', v => { tinnitus = v; });
-  bindPillGroup(document.getElementById('ear-group'),      '.pill', v => { earBlocked = v; });
-  bindPillGroup(document.getElementById('headache-group'), '.pill', v => { headache = v; });
-  bindPillGroup(document.getElementById('shoulder-group'), '.pill', v => { shoulderAche = v; });
-  bindPillGroup(document.getElementById('cold-group'),     '.pill', v => { coldExtremities = v; });
-
-  // Save — shared handler for both save buttons
-  function handleSave() {
-    const updates = { severity, ...collectOptionalFields() };
-    // Capture before closeModal resets editingId
-    const statusKey = editingId ? 'log.episodeUpdated' : 'log.episodeSaved';
-    if (editingId) {
-      updateEpisode(editingId, updates);
-    } else {
-      addEpisode(createEpisode(updates));
-    }
-    closeModal();
-    document.getElementById('status-msg').textContent = t(statusKey);
-    onSaved?.();
-  }
-  document.getElementById('modal-save').addEventListener('click', handleSave);
-  document.getElementById('modal-save-bottom').addEventListener('click', handleSave);
-
-  // Delete (edit mode only)
-  document.getElementById('modal-delete')?.addEventListener('click', () => {
-    if (confirm(t('log.confirmDelete'))) {
-      deleteEpisode(editingId);
-      document.getElementById('status-msg').textContent = t('log.episodeDeleted');
-      closeModal();
-      onSaved?.();
-    }
+  const initial = readForm();
+  saveSheet = () => {
+    const updates = collectChanges(episode, initial, readForm());
+    if (Object.keys(updates).length === 0) closeModal();
+    else closeIfStored(updateEpisode(episode.id, updates), 'log.episodeUpdated');
+  };
+  document.getElementById('modal-save').addEventListener('click', saveSheet);
+  document.getElementById('modal-save-bottom').addEventListener('click', saveSheet);
+  document.getElementById('modal-cancel').addEventListener('click', closeModal);
+  document.getElementById('modal-delete').addEventListener('click', () => {
+    if (confirm(t('log.confirmDelete'))) closeIfStored(deleteEpisode(episode.id), 'log.episodeDeleted');
   });
 }
 
-function collectOptionalFields() {
-  // Read new start time — may differ from original if user edited it
-  const startTimeInput = document.getElementById('start-time');
-  const newStartTime = startTimeInput?.value
-    ? new Date(startTimeInput.value).toISOString()
-    : currentEpisodeStart;
+// Everything on the form as it stands: pills as value or null, inputs as raw text
+function readForm() {
+  const pill = id => document.querySelector(`#${id} [aria-pressed="true"]`)?.dataset.value ?? null;
+  const text = id => document.getElementById(id).value;
+  return {
+    severity:        pill('severity-group'),
+    tinnitus:        pill('tinnitus-group'),
+    earBlocked:      pill('ear-group'),
+    headache:        pill('headache-group'),
+    shoulderAche:    pill('shoulder-group'),
+    coldExtremities: pill('cold-group'),
+    startTime:       text('start-time'),
+    endTime:         text('end-time'),
+    bloodPressure:   text('bp'),
+    pulse:           text('pulse'),
+    temperature:     text('temp'),
+    airPressure:     text('air'),
+    humidity:        text('humidity'),
+    notes:           text('notes'),
+  };
+}
 
-  // Combine start with selected end time; auto-adjusts to next day if end < start (overnight)
-  const endTimeInput = document.getElementById('end-time');
-  let endTime = calcEndTime(newStartTime, endTimeInput?.value ?? '');
+const NUMBER_FIELDS = ['pulse', 'temperature', 'airPressure', 'humidity'];
+const TEXT_FIELDS   = ['bloodPressure', 'notes'];
 
-  const pulse         = parseFloat(document.getElementById('pulse')?.value)    || null;
-  const temperature   = parseFloat(document.getElementById('temp')?.value)     || null;
-  const airPressure   = parseFloat(document.getElementById('air')?.value)      || null;
-  const humidity      = parseFloat(document.getElementById('humidity')?.value) || null;
-  const bloodPressure = document.getElementById('bp')?.value.trim() || null;
-  const notes         = document.getElementById('notes')?.value.trim() || null;
+// Only what the user changed: the form drops a time's seconds, and weather may have
+// been stored since the sheet opened.
+function collectChanges(episode, initial, current) {
+  const updates = {};
+  Object.keys(current).filter(key => current[key] !== initial[key]).forEach(key => {
+    const value = current[key];
+    if (NUMBER_FIELDS.includes(key)) updates[key] = parseFloat(value) || null;
+    else if (TEXT_FIELDS.includes(key)) updates[key] = value.trim() || null;
+    else updates[key] = value;
+  });
 
-  return { startTime: newStartTime, endTime, tinnitus, earBlocked, headache, shoulderAche, coldExtremities,
-           bloodPressure, pulse, temperature, airPressure, humidity, notes };
+  if (updates.startTime) updates.startTime = new Date(updates.startTime).toISOString();
+  else delete updates.startTime; // an emptied start time is ignored
+  const start = updates.startTime ?? episode.startTime;
+
+  if ('endTime' in updates) {
+    updates.endTime = calcEndTime(start, current.endTime);
+  } else if (updates.startTime && episode.endTime) {
+    // Cleared if the start moved past it; otherwise it keeps its clock time
+    updates.endTime = resolveEndTime(start, episode.endTime) && calcEndTime(start, current.endTime);
+  }
+  return updates;
 }
 
 // --- Public API ---
 export function initLog(onSavedCallback) {
   onSaved = onSavedCallback;
 
-  // Close on backdrop click
-  document.getElementById('modal-backdrop').addEventListener('click', closeModal);
+  // Leaving the sheet saves, so a stray tap never loses work
+  document.getElementById('modal-backdrop').addEventListener('click', () => saveSheet());
 
   // Close on Escape key (WCAG requirement for role="dialog")
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && !document.getElementById('log-modal').hidden) closeModal();
+    if (e.key === 'Escape' && !document.getElementById('log-modal').hidden) saveSheet();
   });
 }
 
