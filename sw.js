@@ -1,4 +1,4 @@
-const CACHE = 'meniere-v29';
+const CACHE = 'meniere-v30';
 const SHELL = [
   '/',
   '/manifest.json',
@@ -19,9 +19,9 @@ const SHELL = [
 ];
 
 self.addEventListener('install', e => {
-  e.waitUntil(
-    caches.open(CACHE).then(cache => cache.addAll(SHELL))
-  );
+  // 'reload' skips the browser's own cache, which could still hold files from the last release
+  const fresh = SHELL.map(url => new Request(url, { cache: 'reload' }));
+  e.waitUntil(caches.open(CACHE).then(cache => cache.addAll(fresh)));
   self.skipWaiting();
 });
 

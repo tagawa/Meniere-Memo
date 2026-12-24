@@ -52,6 +52,13 @@ setLang('ja');
 assert.strictEqual(t('pressure.today'), '今日',  'JA: pressure.today');
 console.log('✓ pressure.today — EN and JA');
 
+// The empty state quotes the Log button, so the two must match
+for (const lang of ['en', 'ja']) {
+  setLang(lang);
+  assert.ok(t('home.noEpisodes').includes(t('home.logButton')), `${lang}: home.noEpisodes quotes home.logButton`);
+}
+console.log('✓ home.noEpisodes quotes the button label');
+
 // home.seeAll key
 setLang('en');
 assert.strictEqual(t('home.seeAll'), 'See all episodes', 'EN: home.seeAll');

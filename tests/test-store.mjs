@@ -85,6 +85,13 @@ console.log('✓ calcEndTime — overnight end time auto-adjusted to next day');
 assert.strictEqual(calcEndTime(startMorning, ''), null, 'empty end time returns null');
 console.log('✓ calcEndTime — empty string returns null');
 
+// Same minute as the start — zero length, never the next day
+const startWithSeconds = new Date(2026, 4, 1, 14, 32, 45).toISOString();
+assert.strictEqual(calcEndTime(startWithSeconds, '14:32'), startWithSeconds, 'same minute: end equals start');
+const startOnMinute = new Date(2026, 4, 1, 12, 0).toISOString();
+assert.strictEqual(calcEndTime(startOnMinute, '12:00'), startOnMinute, 'same time: end equals start');
+console.log('✓ calcEndTime — same minute as the start gives 0 minutes');
+
 // resolveEndTime — endTime conflict resolution
 const t1 = '2026-04-30T08:00:00.000Z';
 const t2 = '2026-04-30T09:00:00.000Z';
